@@ -5,6 +5,7 @@ interface EditProductModalProps {
   isOpen: boolean;
   item: InvoiceItem | null;
   invoiceMode: 'RETAIL' | 'WHOLESALE' | 'B2B';
+  gstEnabled?: boolean;
   onClose: () => void;
   onSave: (updatedItem: InvoiceItem) => void;
 }
@@ -13,6 +14,7 @@ export const EditProductModal: React.FC<EditProductModalProps> = ({
   isOpen,
   item,
   invoiceMode,
+  gstEnabled = false,
   onClose,
   onSave
 }) => {
@@ -24,6 +26,7 @@ export const EditProductModal: React.FC<EditProductModalProps> = ({
   const [rate, setRate] = useState<number | ''>('');
   const [mrp, setMrp] = useState<number | ''>('');
   const [qty, setQty] = useState<number>(1);
+  const [gstRate, setGstRate] = useState<number>(18);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const isWholesale = invoiceMode === 'WHOLESALE' || (invoiceMode as string) === 'B2B';
@@ -43,6 +46,7 @@ export const EditProductModal: React.FC<EditProductModalProps> = ({
       setRate(item.rate);
       setMrp(typeof item.mrp === 'number' && item.mrp > 0 ? item.mrp : '');
       setQty(item.qty || 1);
+      setGstRate(item.gstRate !== undefined ? item.gstRate : 18);
       setErrorMsg(null);
     }
   }, [item, isOpen, marginPct]);
@@ -125,13 +129,16 @@ export const EditProductModal: React.FC<EditProductModalProps> = ({
       baseRate: finalBaseRate,
       rate: finalRate,
       mrp: finalMrp,
-      qty: qty > 0 ? qty : 1
+      qty: qty > 0 ? qty : 1,
+      gstRate
     });
 
     onClose();
   };
 
-  const totalAmount = currentRateNum * (qty > 0 ? qty : 1);
+  const taxableAmount = parseFloat((currentRateNum * (qty > 0 ? qty : 1)).toFixed(2));
+  const gstAmount = gstEnabled ? parseFloat((taxableAmount * (gstRate / 100)).toFixed(2)) : 0;
+  const totalAmount = parseFloat((taxableAmount + gstAmount).toFixed(2));
 
   return (
     <div className="no-print fixed inset-0 bg-slate-950/80 backdrop-blur-md flex items-center justify-center z-50 p-3 sm:p-4 overflow-y-auto animate-fade-in">
@@ -319,6 +326,49 @@ export const EditProductModal: React.FC<EditProductModalProps> = ({
             </div>
           </div>
 
+          {/* GST Rate Field when GST Enabled */}
+          {gstEnabled && (
+            <div className="p-3 rounded-2xl bg-emerald-50/70 border border-emerald-200 space-y-2">
+              <div className="flex items-center justify-between">
+                <label className="font-bold text-slate-700 uppercase tracking-wider text-[10px] flex items-center gap-1">
+                  <span className="material-icons text-sm text-emerald-700">percent</span>
+                  GST Rate (%)
+                </label>
+                <span className="text-[10px] font-semibold text-emerald-800">Set 0% if GST not applicable</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <input
+                  type="number"
+                  min="0"
+                  max="100"
+                  step="any"
+                  value={gstRate}
+                  onChange={(e) => {
+                    const val = e.target.value === '' ? 0 : parseFloat(e.target.value);
+                    if (!isNaN(val)) setGstRate(Math.max(0, Math.min(100, val)));
+                  }}
+                  className="w-20 border border-emerald-300 rounded-xl px-2.5 py-1.5 outline-none focus:ring-2 focus:ring-emerald-500 font-bold text-center bg-white text-slate-900"
+                />
+                <div className="flex flex-wrap gap-1.5">
+                  {[0, 5, 12, 18, 28].map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => setGstRate(preset)}
+                      className={`px-2.5 py-1 rounded-lg text-[10.5px] font-bold transition ${
+                        gstRate === preset
+                          ? 'bg-emerald-700 text-white shadow-xs'
+                          : 'bg-white border border-slate-300 text-slate-700 hover:bg-emerald-100'
+                      }`}
+                    >
+                      {preset}%
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* Inline Validation Warning Badge */}
           {errorMsg && (
             <div className="p-2.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-[11px] font-semibold flex items-start gap-2 animate-shake">
@@ -331,7 +381,9 @@ export const EditProductModal: React.FC<EditProductModalProps> = ({
           <div className="p-3.5 rounded-2xl bg-gradient-to-r from-slate-900 to-brand-950 text-white flex items-center justify-between shadow-lg">
             <div>
               <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Line Item Total Amount</span>
-              <span className="text-xs text-blue-200 font-medium">Rate (₹{currentRateNum}) × Qty ({qty})</span>
+              <span className="text-xs text-blue-200 font-medium">
+                Rate (₹{currentRateNum}) × Qty ({qty}){gstEnabled ? ` + GST ${gstRate}% (₹${gstAmount.toFixed(2)})` : ''}
+              </span>
             </div>
             <div className="text-right">
               <span className="text-lg font-extrabold text-emerald-400 tracking-tight">

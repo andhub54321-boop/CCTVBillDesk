@@ -4,6 +4,7 @@ import { InvoiceItem } from '../../services/idbStorage';
 interface AddProductModalProps {
   isOpen: boolean;
   invoiceMode?: 'RETAIL' | 'WHOLESALE' | 'B2B';
+  gstEnabled?: boolean;
   onClose: () => void;
   onAdd: (item: Omit<InvoiceItem, 'id'>) => void;
 }
@@ -11,6 +12,7 @@ interface AddProductModalProps {
 export const AddProductModal: React.FC<AddProductModalProps> = ({
   isOpen,
   invoiceMode = 'RETAIL',
+  gstEnabled = false,
   onClose,
   onAdd
 }) => {
@@ -22,6 +24,7 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
   const [rate, setRate] = useState<number | ''>('');
   const [mrp, setMrp] = useState<number | ''>('');
   const [qty, setQty] = useState<number>(1);
+  const [gstRate, setGstRate] = useState<number>(18);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   if (!isOpen) return null;
@@ -98,7 +101,8 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
       rate: finalRate,
       baseRate: finalBaseRate,
       mrp: finalMrp,
-      qty: qty > 0 ? qty : 1
+      qty: qty > 0 ? qty : 1,
+      gstRate
     });
 
     setName('');
@@ -109,6 +113,7 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
     setRate('');
     setMrp('');
     setQty(1);
+    setGstRate(18);
     setErrorMsg(null);
     onClose();
   };
@@ -232,6 +237,45 @@ export const AddProductModal: React.FC<AddProductModalProps> = ({
               />
             </div>
           </div>
+
+          {gstEnabled && (
+            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+              <div className="flex items-center justify-between">
+                <label className="font-semibold text-slate-700">GST Rate (%)</label>
+                <span className="text-[10px] font-semibold text-slate-500">Default 18% (0% if N/A)</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <input
+                  type="number"
+                  min="0"
+                  max="100"
+                  step="any"
+                  value={gstRate}
+                  onChange={(e) => {
+                    const val = e.target.value === '' ? 0 : parseFloat(e.target.value);
+                    if (!isNaN(val)) setGstRate(Math.max(0, Math.min(100, val)));
+                  }}
+                  className="w-20 border border-slate-300 rounded-lg px-2.5 py-1.5 outline-none focus:ring-2 focus:ring-brand-500 font-bold text-center bg-white"
+                />
+                <div className="flex flex-wrap gap-1">
+                  {[0, 5, 12, 18, 28].map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => setGstRate(preset)}
+                      className={`px-2 py-1 rounded-lg text-[10px] font-bold transition ${
+                        gstRate === preset
+                          ? 'bg-brand-800 text-white shadow-xs'
+                          : 'bg-white border border-slate-300 text-slate-700 hover:bg-slate-100'
+                      }`}
+                    >
+                      {preset}%
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
 
           {errorMsg && (
             <div className="p-2 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-semibold flex items-center gap-1.5">

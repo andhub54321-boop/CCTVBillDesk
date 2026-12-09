@@ -15,11 +15,16 @@ export interface InvoiceItem {
   rate: number;
   baseRate?: number;
   mrp?: number;
+  gstRate?: number;
 }
 
 export interface InvoiceTotals {
   totalCount: number;
   totalUnits: number;
+  taxableSubtotal?: number;
+  totalGst?: number;
+  subtotal?: number;
+  roundOff?: number;
   totalSum: number;
 }
 
@@ -32,6 +37,7 @@ export interface InvoiceData {
   items: InvoiceItem[];
   totals: InvoiceTotals;
   invoiceMode?: 'RETAIL' | 'WHOLESALE' | 'B2B';
+  gstEnabled?: boolean;
   gstinBuyer?: string;
   gstinSeller?: string;
   gstStatus?: string;
