@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, ChangeEvent } from 'react';
+import React, { useState, useEffect, useMemo, useRef, ChangeEvent } from 'react';
 import {
   InvoiceData,
   InvoiceItem,
@@ -82,6 +82,12 @@ export const InvoiceDashboard: React.FC = () => {
   const [isMobileDrawerOpen, setIsMobileDrawerOpen] = useState(false);
   const [mobileTab, setMobileTab] = useState<'edit' | 'bills' | 'preview'>('edit');
   const [mobileStep, setMobileStep] = useState<1 | 2 | 3>(1);
+  const [mobilePreviewFit, setMobilePreviewFit] = useState(true);
+  const [viewportWidth, setViewportWidth] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth : 1024
+  );
+  const [sheetHeight, setSheetHeight] = useState<number>(1123);
+  const sheetRef = useRef<HTMLElement | null>(null);
   const [, setCanInstall] = useState(false);
 
   // Material Dialog System State
@@ -141,6 +147,53 @@ export const InvoiceDashboard: React.FC = () => {
     }
     loadData();
   }, []);
+
+  // Track viewport width and A4 sheet height for responsive mobile A4 preview scaling
+  useEffect(() => {
+    const handleResize = () => setViewportWidth(window.innerWidth);
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  }, []);
+
+  useEffect(() => {
+    const el = sheetRef.current;
+    if (!el) return;
+    const updateHeight = () => {
+      if (el.offsetHeight > 0) {
+        setSheetHeight(el.offsetHeight);
+      }
+    };
+    updateHeight();
+    if (typeof ResizeObserver !== 'undefined') {
+      const observer = new ResizeObserver(updateHeight);
+      observer.observe(el);
+      return () => observer.disconnect();
+    }
+  }, [items, docType, gstEnabled, invoiceMode, mobileTab, mobilePreviewFit]);
+
+  const isMobileViewport = viewportWidth < 1024;
+  // 210mm in CSS px at 96dpi is ~793.7px
+  const a4WidthPx = 794;
+  const mobileScale =
+    isMobileViewport && mobilePreviewFit
+      ? Math.min(1, Math.max(0.32, (viewportWidth - 24) / a4WidthPx))
+      : 1;
+
+  const handlePrint = () => {
+    setIsMobileDrawerOpen(false);
+    if (typeof window === 'undefined' || typeof window.print !== 'function') {
+      showToast('Printing is not available in this browser.', 'error');
+      return;
+    }
+    if (window.innerWidth < 1024 && mobileTab !== 'preview') {
+      setMobileTab('preview');
+    }
+    try {
+      window.print();
+    } catch {
+      showToast('Could not open print dialog. Use browser Share / Print.', 'error');
+    }
+  };
 
   // Filtered Line Items
   const filteredItems = useMemo(() => {
@@ -886,10 +939,7 @@ export const InvoiceDashboard: React.FC = () => {
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  setIsMobileDrawerOpen(false);
-                  window.print();
-                }}
+                onClick={handlePrint}
                 className="py-2 px-3 rounded-xl bg-emerald-600 text-white text-xs font-bold flex items-center justify-center gap-1"
               >
                 <span className="material-icons text-sm">print</span> Print
@@ -1636,7 +1686,7 @@ export const InvoiceDashboard: React.FC = () => {
             </div>
 
             <button
-              onClick={() => window.print()}
+              onClick={handlePrint}
               className="w-full bg-gradient-to-r from-emerald-600 via-teal-600 to-emerald-700 hover:from-emerald-700 hover:to-teal-800 active:scale-95 text-white font-bold text-xs py-2.5 px-3 rounded-xl shadow-lg flex items-center justify-center gap-1.5 transition"
             >
               <span className="material-icons text-sm">print</span> Print / Save PDF (A4 Portrait)
@@ -1782,16 +1832,67 @@ export const InvoiceDashboard: React.FC = () => {
           </p>
         </aside>
 
+        {/* MOBILE A4 PREVIEW TOOLBAR */}
+        {mobileTab === 'preview' && (
+          <div className="no-print lg:hidden w-full max-w-2xl flex items-center justify-between gap-2 glass-card rounded-2xl px-3 py-2 shadow-md text-xs">
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setMobilePreviewFit((prev) => !prev)}
+                className={`px-2.5 py-1.5 rounded-xl font-bold flex items-center gap-1 transition ${
+                  mobilePreviewFit
+                    ? 'bg-brand-800 text-white'
+                    : 'bg-slate-100 text-slate-700 border border-slate-300'
+                }`}
+              >
+                <span className="material-icons text-sm">{mobilePreviewFit ? 'fit_screen' : 'zoom_in'}</span>
+                {mobilePreviewFit ? 'Fit Screen' : '100% Pan'}
+              </button>
+              <span className="text-[10px] font-semibold text-slate-500">
+                {mobilePreviewFit ? `${Math.round(mobileScale * 100)}%` : 'Scroll →'}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={handlePrint}
+              className="px-3 py-1.5 rounded-xl bg-emerald-600 text-white font-bold flex items-center gap-1 shadow"
+            >
+              <span className="material-icons text-sm">print</span> Print / PDF
+            </button>
+          </div>
+        )}
+
         {/* RIGHT: INVOICE CANVAS (A4 PRINTABLE VIEWPORT) */}
         <div
-          className={`sheet-scroller w-full justify-start lg:justify-center ${
-            mobileTab === 'preview' ? 'flex' : 'hidden lg:flex print:block'
-          }`}
+          className={`sheet-scroller w-full ${
+            isMobileViewport && mobilePreviewFit ? 'justify-center overflow-x-hidden' : 'justify-start lg:justify-center'
+          } ${mobileTab === 'preview' ? 'flex' : 'hidden lg:flex print:block'}`}
         >
-          <main
-            className="a4-sheet bg-white p-[10mm_12mm] shadow-[0_24px_60px_rgba(0,0,0,0.55)] border border-slate-800 flex flex-col text-slate-900 rounded-sm animate-scale-up"
-            id="invoiceArea"
+          <div
+            className="sheet-scale-box"
+            style={
+              isMobileViewport && mobilePreviewFit
+                ? {
+                    width: `${Math.ceil(a4WidthPx * mobileScale)}px`,
+                    height: `${Math.ceil(sheetHeight * mobileScale)}px`,
+                    overflow: 'hidden',
+                  }
+                : undefined
+            }
           >
+            <main
+              ref={sheetRef}
+              className="a4-sheet bg-white p-[10mm_12mm] shadow-[0_24px_60px_rgba(0,0,0,0.55)] border border-slate-800 flex flex-col text-slate-900 rounded-sm"
+              id="invoiceArea"
+              style={
+                isMobileViewport && mobilePreviewFit
+                  ? {
+                      transform: `scale(${mobileScale})`,
+                      transformOrigin: 'top left',
+                    }
+                  : undefined
+              }
+            >
             {/* Company Header with Left Logo & Center Typography */}
             <header className="border-b-2 border-slate-800 pb-2.5 print:pb-1.5 flex items-center justify-between gap-4">
               {/* Logo Area (Left of Header) */}
@@ -2317,6 +2418,7 @@ export const InvoiceDashboard: React.FC = () => {
               Thank you for visiting us!
             </div>
           </main>
+          </div>
         </div>
       </div>
 
@@ -2378,7 +2480,7 @@ export const InvoiceDashboard: React.FC = () => {
                 </button>
                 <button
                   type="button"
-                  onClick={() => window.print()}
+                  onClick={handlePrint}
                   className="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-bold flex items-center gap-1 shadow"
                 >
                   <span className="material-icons text-sm">print</span> Print
@@ -2404,7 +2506,7 @@ export const InvoiceDashboard: React.FC = () => {
             </button>
             <button
               type="button"
-              onClick={() => window.print()}
+              onClick={handlePrint}
               className="px-3 py-2 rounded-xl bg-emerald-600 text-xs font-bold flex items-center gap-1 shadow"
             >
               <span className="material-icons text-sm">print</span> Print
