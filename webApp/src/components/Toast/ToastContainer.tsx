@@ -12,7 +12,7 @@ interface ToastContainerProps {
 
 export const ToastContainer: React.FC<ToastContainerProps> = ({ toasts }) => {
   return (
-    <div className="fixed bottom-6 right-6 z-50 flex flex-col gap-2.5 pointer-events-none no-print">
+    <div className="fixed bottom-20 lg:bottom-6 right-4 lg:right-6 z-50 flex flex-col gap-2.5 pointer-events-none no-print">
       {toasts.map((toast) => {
         const isSuccess = toast.type === 'success';
         return (

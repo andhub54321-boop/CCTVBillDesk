@@ -30,6 +30,8 @@ export interface InvoiceTotals {
 
 export interface InvoiceData {
   invoiceNo: string;
+  docType?: 'INVOICE' | 'QUOTATION';
+  quotationValidity?: string;
   date: string;
   payMode: string;
   place: string;

@@ -63,7 +63,9 @@ export const InvoiceDashboard: React.FC = () => {
   const [companyAddress, setCompanyAddress] = useState('Borghuli, Kaliabor, Nagaon, Assam-782120');
   const [companySubHeader, setCompanySubHeader] = useState('CCTV Surveillance Systems & Security Solutions');
 
-  // Billing Mode Selection (Retail vs Wholesale) & GST Enable State
+  // Billing Mode Selection (Retail vs Wholesale), Document Type & GST Enable State
+  const [docType, setDocType] = useState<'INVOICE' | 'QUOTATION'>('INVOICE');
+  const [quotationValidity, setQuotationValidity] = useState('15 Days');
   const [invoiceMode, setInvoiceMode] = useState<'RETAIL' | 'WHOLESALE' | 'B2B'>('RETAIL');
   const [gstEnabled, setGstEnabled] = useState(false);
   const [gstinBuyer, setGstinBuyer] = useState('18AAAAA0000A1Z5');
@@ -77,6 +79,9 @@ export const InvoiceDashboard: React.FC = () => {
   // UI Interactive States
   const [searchTerm, setSearchTerm] = useState('');
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [isMobileDrawerOpen, setIsMobileDrawerOpen] = useState(false);
+  const [mobileTab, setMobileTab] = useState<'edit' | 'bills' | 'preview'>('edit');
+  const [mobileStep, setMobileStep] = useState<1 | 2 | 3>(1);
   const [, setCanInstall] = useState(false);
 
   // Material Dialog System State
@@ -362,12 +367,34 @@ export const InvoiceDashboard: React.FC = () => {
     }
   };
 
-  // Saved Invoices Operations
-  const generateNextInvoiceNo = () => {
+  // Document Type Switching (Tax Invoice vs Quotation)
+  const handleSwitchDocType = (nextType: 'INVOICE' | 'QUOTATION') => {
+    if (nextType === docType) return;
+    setDocType(nextType);
+    if (nextType === 'QUOTATION') {
+      if (invNo.startsWith('XE-')) {
+        setInvNo(invNo.replace(/^XE-/, 'QT-'));
+      } else if (!invNo.startsWith('QT-')) {
+        setInvNo(generateNextDocNo('QUOTATION'));
+      }
+      showToast('Switched to Quotation Mode');
+    } else {
+      if (invNo.startsWith('QT-')) {
+        setInvNo(invNo.replace(/^QT-/, 'XE-'));
+      } else if (!invNo.startsWith('XE-')) {
+        setInvNo(generateNextDocNo('INVOICE'));
+      }
+      showToast('Switched to Tax Invoice Mode');
+    }
+  };
+
+  // Saved Invoices & Quotations Operations
+  const generateNextDocNo = (targetType: 'INVOICE' | 'QUOTATION' = docType) => {
     const currentYear = new Date().getFullYear();
-    let maxNum = 14;
+    const prefix = targetType === 'QUOTATION' ? `QT-${currentYear}-` : `XE-${currentYear}-`;
+    let maxNum = targetType === 'QUOTATION' ? 0 : 14;
     savedBills.forEach((inv) => {
-      if (inv.invoiceNo && inv.invoiceNo.startsWith(`XE-${currentYear}-`)) {
+      if (inv.invoiceNo && inv.invoiceNo.startsWith(prefix)) {
         const parts = inv.invoiceNo.split('-');
         const num = parseInt(parts[parts.length - 1]);
         if (!isNaN(num) && num > maxNum) {
@@ -376,7 +403,7 @@ export const InvoiceDashboard: React.FC = () => {
       }
     });
     const nextNum = String(maxNum + 1).padStart(3, '0');
-    return `XE-${currentYear}-${nextNum}`;
+    return `${prefix}${nextNum}`;
   };
 
   const handleCreateNewInvoice = async () => {
@@ -388,7 +415,8 @@ export const InvoiceDashboard: React.FC = () => {
       cancelText: 'Cancel'
     });
     if (confirmed) {
-      setInvNo(generateNextInvoiceNo());
+      setDocType('INVOICE');
+      setInvNo(generateNextDocNo('INVOICE'));
       setCustomer({
         name: 'Walk-in Customer',
         address: 'Kaliabor, Nagaon, Assam',
@@ -397,14 +425,46 @@ export const InvoiceDashboard: React.FC = () => {
       });
       setInvDate(getFormattedCurrentDate());
       setItems(DEFAULT_SEED_ITEMS);
+      setMobileTab('edit');
+      setMobileStep(1);
+      setIsMobileDrawerOpen(false);
       showToast('Initialized new invoice');
     }
   };
 
+  const handleCreateNewQuotation = async () => {
+    const confirmed = await confirmDialog({
+      title: 'New Quotation',
+      message: 'Create a new quotation with auto-incremented quotation number? Unsaved inputs will be reset.',
+      icon: 'help_outline',
+      confirmText: 'Create Quotation',
+      cancelText: 'Cancel'
+    });
+    if (confirmed) {
+      setDocType('QUOTATION');
+      setQuotationValidity('15 Days');
+      setInvNo(generateNextDocNo('QUOTATION'));
+      setCustomer({
+        name: 'Walk-in Customer',
+        address: 'Kaliabor, Nagaon, Assam',
+        contact: '+91 98540 XXXXX',
+        state: 'Assam (18)'
+      });
+      setInvDate(getFormattedCurrentDate());
+      setItems(DEFAULT_SEED_ITEMS);
+      setMobileTab('edit');
+      setMobileStep(1);
+      setIsMobileDrawerOpen(false);
+      showToast('Initialized new quotation');
+    }
+  };
+
   const handleSaveCurrentInvoice = async () => {
-    const currentInvNo = invNo.trim() || generateNextInvoiceNo();
+    const currentInvNo = invNo.trim() || generateNextDocNo(docType);
     const invoiceData: InvoiceData = {
       invoiceNo: currentInvNo,
+      docType,
+      quotationValidity,
       date: invDate,
       payMode,
       place,
@@ -426,10 +486,14 @@ export const InvoiceDashboard: React.FC = () => {
     await saveInvoice(invoiceData);
     const updatedList = await getStoredInvoices();
     setSavedBills(updatedList);
-    showToast(`Invoice ${currentInvNo} saved to IndexedDB!`);
+    showToast(`${docType === 'QUOTATION' ? 'Quotation' : 'Invoice'} ${currentInvNo} saved to IndexedDB!`);
   };
 
   const handleLoadInvoice = (inv: InvoiceData) => {
+    const loadedDocType: 'INVOICE' | 'QUOTATION' =
+      inv.docType || (inv.invoiceNo?.startsWith('QT-') ? 'QUOTATION' : 'INVOICE');
+    setDocType(loadedDocType);
+    setQuotationValidity(inv.quotationValidity || '15 Days');
     setInvNo(inv.invoiceNo || '');
     setInvDate(inv.date || getFormattedCurrentDate());
     setPayMode(inv.payMode || 'UPI / Cash');
@@ -449,7 +513,10 @@ export const InvoiceDashboard: React.FC = () => {
     if (inv.companyEmail) setCompanyEmail(inv.companyEmail);
     if (inv.companyAddress) setCompanyAddress(inv.companyAddress);
     if (inv.companySubHeader) setCompanySubHeader(inv.companySubHeader);
-    showToast(`Loaded invoice ${inv.invoiceNo}`);
+    setMobileTab('edit');
+    setMobileStep(1);
+    setIsMobileDrawerOpen(false);
+    showToast(`Loaded ${loadedDocType === 'QUOTATION' ? 'quotation' : 'invoice'} ${inv.invoiceNo}`);
   };
 
   const handleDeleteSavedInvoice = async (invoiceNo: string) => {
@@ -500,37 +567,904 @@ export const InvoiceDashboard: React.FC = () => {
       {/* PWA Install Banner */}
       <InstallPrompt onInstallStateChange={setCanInstall} />
 
-      {/* Mobile Top Utility Bar */}
-      <header className="no-print lg:hidden p-4 flex items-center justify-between glass-card-dark text-white border-b border-white/10 sticky top-0 z-40">
-        <div className="flex items-center gap-2.5">
-          <div className="w-9 h-9 rounded-lg bg-gradient-to-br from-brand-700 to-blue-500 flex items-center justify-center shadow">
-            <span className="material-icons text-base">videocam</span>
+      {/* Mobile Top Utility Bar + Compact Navigation */}
+      <header className="no-print lg:hidden glass-card-dark text-white border-b border-white/10 sticky top-0 z-40">
+        <div className="px-3 py-2.5 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <button
+              type="button"
+              onClick={() => setIsMobileDrawerOpen(true)}
+              aria-label="Open navigation menu"
+              className="w-9 h-9 rounded-xl bg-white/10 hover:bg-white/20 active:scale-95 flex items-center justify-center flex-shrink-0 transition"
+            >
+              <span className="material-icons text-lg">menu</span>
+            </button>
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <h1 className="text-[11px] font-bold uppercase tracking-wider truncate">Xondhan Billing</h1>
+                <span className={`px-1.5 py-0.2 rounded text-[9px] font-extrabold uppercase tracking-wide ${
+                  docType === 'QUOTATION' ? 'bg-indigo-500 text-white' : 'bg-brand-600 text-white'
+                }`}>
+                  {docType === 'QUOTATION' ? 'Quote' : 'Invoice'}
+                </span>
+              </div>
+              <p className="text-[9.5px] text-slate-300 truncate">
+                {invNo} • {invoiceMode === 'RETAIL' ? 'Retail' : 'Wholesale'} • {gstEnabled ? 'GST ON' : 'GST OFF'}
+              </p>
+            </div>
           </div>
-          <div>
-            <h1 className="text-xs font-bold uppercase tracking-wider">Xondhan Billing</h1>
-            <p className="text-[10px] text-slate-400">Mobile Invoice View</p>
+          <div className="flex items-center gap-1.5 flex-shrink-0">
+            <button
+              type="button"
+              onClick={handleCreateNewInvoice}
+              className="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 active:scale-95 text-[11px] font-semibold flex items-center gap-1 transition"
+            >
+              <span className="material-icons text-sm">post_add</span> New
+            </button>
+            <button
+              type="button"
+              onClick={() => setMobileTab(mobileTab === 'preview' ? 'edit' : 'preview')}
+              className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold flex items-center gap-1 transition ${
+                mobileTab === 'preview' ? 'bg-emerald-600 text-white' : 'bg-white/10 hover:bg-white/20'
+              }`}
+            >
+              <span className="material-icons text-sm">visibility</span> A4
+            </button>
           </div>
         </div>
-        <div className="flex gap-2">
-          <button
-            onClick={handleCreateNewInvoice}
-            className="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-semibold flex items-center gap-1"
-          >
-            <span className="material-icons text-sm">post_add</span> New
-          </button>
-          <button
-            onClick={() => window.print()}
-            className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold flex items-center gap-1 shadow"
-          >
-            <span className="material-icons text-sm">print</span> Print
-          </button>
-        </div>
+
+        {/* Step-Wise Bar (Shown when in Invoice Edit Mode) */}
+        {mobileTab === 'edit' && (
+          <div className="px-3 pb-2">
+            <div className="grid grid-cols-3 gap-1.5 bg-slate-900/80 p-1 rounded-xl border border-white/10">
+              <button
+                type="button"
+                onClick={() => setMobileStep(1)}
+                className={`py-1.5 px-2 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1 transition ${
+                  mobileStep === 1
+                    ? 'bg-brand-600 text-white shadow'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                <span className="w-4 h-4 rounded-full bg-white/20 text-[10px] flex items-center justify-center">1</span>
+                Items ({totals.totalCount})
+              </button>
+              <button
+                type="button"
+                onClick={() => setMobileStep(2)}
+                className={`py-1.5 px-2 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1 transition ${
+                  mobileStep === 2
+                    ? 'bg-brand-600 text-white shadow'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                <span className="w-4 h-4 rounded-full bg-white/20 text-[10px] flex items-center justify-center">2</span>
+                Details
+              </button>
+              <button
+                type="button"
+                onClick={() => setMobileStep(3)}
+                className={`py-1.5 px-2 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1 transition ${
+                  mobileStep === 3
+                    ? 'bg-emerald-600 text-white shadow'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                <span className="w-4 h-4 rounded-full bg-white/20 text-[10px] flex items-center justify-center">3</span>
+                Review
+              </button>
+            </div>
+          </div>
+        )}
       </header>
 
+      {/* Mobile Navigation Drawer */}
+      {isMobileDrawerOpen && (
+        <div className="no-print lg:hidden fixed inset-0 z-50 flex">
+          <div
+            className="fixed inset-0 bg-slate-950/70 backdrop-blur-xs"
+            onClick={() => setIsMobileDrawerOpen(false)}
+          />
+          <aside className="relative z-10 w-[290px] max-w-[85vw] h-full bg-slate-900 text-white border-r border-white/15 shadow-2xl flex flex-col justify-between overflow-y-auto animate-fade-in">
+            <div className="p-4 space-y-5">
+              {/* Drawer Header */}
+              <div className="flex items-center justify-between border-b border-white/10 pb-3">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-brand-700 to-blue-500 flex items-center justify-center shadow flex-shrink-0">
+                    <span className="material-icons text-base">videocam</span>
+                  </div>
+                  <div className="min-w-0">
+                    <h2 className="text-xs font-bold uppercase tracking-wider truncate">Xondhan Billing</h2>
+                    <p className="text-[10px] text-slate-400 truncate">
+                      {docType === 'QUOTATION' ? 'Quotation' : 'Tax Invoice'} • {invNo}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIsMobileDrawerOpen(false)}
+                  aria-label="Close navigation menu"
+                  className="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/20 flex items-center justify-center"
+                >
+                  <span className="material-icons text-base">close</span>
+                </button>
+              </div>
+
+              {/* Primary Navigation */}
+              <div className="space-y-1">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 px-2 block mb-1.5">
+                  Navigation
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileTab('edit');
+                    setMobileStep(1);
+                    setIsMobileDrawerOpen(false);
+                  }}
+                  className={`w-full px-3 py-2.5 rounded-xl text-xs font-semibold flex items-center justify-between transition ${
+                    mobileTab === 'edit' && mobileStep === 1 ? 'bg-brand-600 text-white' : 'text-slate-200 hover:bg-white/10'
+                  }`}
+                >
+                  <span className="flex items-center gap-2.5">
+                    <span className="material-icons text-base">shopping_cart</span>
+                    Items ({totals.totalCount})
+                  </span>
+                  <span className="text-[10px] opacity-75">Step 1</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileTab('edit');
+                    setMobileStep(2);
+                    setIsMobileDrawerOpen(false);
+                  }}
+                  className={`w-full px-3 py-2.5 rounded-xl text-xs font-semibold flex items-center justify-between transition ${
+                    mobileTab === 'edit' && mobileStep === 2 ? 'bg-brand-600 text-white' : 'text-slate-200 hover:bg-white/10'
+                  }`}
+                >
+                  <span className="flex items-center gap-2.5">
+                    <span className="material-icons text-base">person</span>
+                    Customer & Details
+                  </span>
+                  <span className="text-[10px] opacity-75">Step 2</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileTab('edit');
+                    setMobileStep(3);
+                    setIsMobileDrawerOpen(false);
+                  }}
+                  className={`w-full px-3 py-2.5 rounded-xl text-xs font-semibold flex items-center justify-between transition ${
+                    mobileTab === 'edit' && mobileStep === 3 ? 'bg-emerald-600 text-white' : 'text-slate-200 hover:bg-white/10'
+                  }`}
+                >
+                  <span className="flex items-center gap-2.5">
+                    <span className="material-icons text-base">fact_check</span>
+                    Review & Totals
+                  </span>
+                  <span className="text-[10px] opacity-75">Step 3</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileTab('preview');
+                    setIsMobileDrawerOpen(false);
+                  }}
+                  className={`w-full px-3 py-2.5 rounded-xl text-xs font-semibold flex items-center gap-2.5 transition ${
+                    mobileTab === 'preview' ? 'bg-emerald-600 text-white' : 'text-slate-200 hover:bg-white/10'
+                  }`}
+                >
+                  <span className="material-icons text-base">visibility</span>
+                  A4 Print Preview
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileTab('bills');
+                    setIsMobileDrawerOpen(false);
+                  }}
+                  className={`w-full px-3 py-2.5 rounded-xl text-xs font-semibold flex items-center justify-between transition ${
+                    mobileTab === 'bills' ? 'bg-brand-600 text-white' : 'text-slate-200 hover:bg-white/10'
+                  }`}
+                >
+                  <span className="flex items-center gap-2.5">
+                    <span className="material-icons text-base">folder_special</span>
+                    Saved Bills & Quotes
+                  </span>
+                  <span className="px-1.5 py-0.5 rounded-full bg-white/15 text-[10px] font-bold">
+                    {savedBills.length}
+                  </span>
+                </button>
+              </div>
+
+              {/* Quotation Option */}
+              <div className="bg-white/5 border border-white/10 rounded-2xl p-3 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-300 flex items-center gap-1.5">
+                    <span className="material-icons text-sm">request_quote</span>
+                    Document Type
+                  </span>
+                  <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                    docType === 'QUOTATION' ? 'bg-indigo-500 text-white' : 'bg-white/15 text-slate-200'
+                  }`}>
+                    {docType === 'QUOTATION' ? 'Quotation' : 'Tax Invoice'}
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-1.5 bg-slate-950/60 p-1 rounded-xl">
+                  <button
+                    type="button"
+                    onClick={() => handleSwitchDocType('INVOICE')}
+                    className={`py-1.5 px-2 rounded-lg text-[11px] font-bold transition ${
+                      docType === 'INVOICE' ? 'bg-brand-600 text-white shadow' : 'text-slate-300'
+                    }`}
+                  >
+                    Tax Invoice
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSwitchDocType('QUOTATION')}
+                    className={`py-1.5 px-2 rounded-lg text-[11px] font-bold transition ${
+                      docType === 'QUOTATION' ? 'bg-indigo-600 text-white shadow' : 'text-slate-300'
+                    }`}
+                  >
+                    Quotation
+                  </button>
+                </div>
+                {docType === 'QUOTATION' && (
+                  <div>
+                    <label className="block text-[10px] text-slate-400 uppercase font-bold mb-1">Valid For</label>
+                    <input
+                      type="text"
+                      value={quotationValidity}
+                      onChange={(e) => setQuotationValidity(e.target.value)}
+                      className="w-full rounded-lg bg-slate-950/70 border border-white/15 px-2.5 py-1.5 text-xs text-white outline-none focus:border-indigo-400"
+                    />
+                  </div>
+                )}
+                <button
+                  type="button"
+                  onClick={handleCreateNewQuotation}
+                  className="w-full py-2 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow transition"
+                >
+                  <span className="material-icons text-sm">note_add</span> New Quotation
+                </button>
+              </div>
+
+              {/* Billing Mode & GST Controls */}
+              <div className="bg-white/5 border border-white/10 rounded-2xl p-3 space-y-2.5">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
+                  Billing & Tax Settings
+                </span>
+                <div className="grid grid-cols-2 gap-1.5 bg-slate-950/60 p-1 rounded-xl">
+                  <button
+                    type="button"
+                    onClick={handleSwitchToRetail}
+                    className={`py-1.5 px-2 rounded-lg text-[11px] font-bold transition ${
+                      invoiceMode === 'RETAIL' ? 'bg-brand-600 text-white' : 'text-slate-300'
+                    }`}
+                  >
+                    Retail
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleSwitchToWholesale}
+                    className={`py-1.5 px-2 rounded-lg text-[11px] font-bold transition ${
+                      invoiceMode === 'WHOLESALE' || invoiceMode === 'B2B' ? 'bg-emerald-600 text-white' : 'text-slate-300'
+                    }`}
+                  >
+                    Wholesale
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleToggleGst}
+                  className={`w-full py-2 px-3 rounded-xl text-xs font-bold flex items-center justify-between transition ${
+                    gstEnabled ? 'bg-emerald-600 text-white' : 'bg-white/10 text-slate-200'
+                  }`}
+                >
+                  <span className="flex items-center gap-1.5">
+                    <span className="material-icons text-sm">{gstEnabled ? 'toggle_on' : 'toggle_off'}</span>
+                    GST Tax
+                  </span>
+                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-black/25">
+                    {gstEnabled ? 'ON' : 'OFF'}
+                  </span>
+                </button>
+              </div>
+            </div>
+
+            {/* Drawer Footer Quick Actions */}
+            <div className="p-4 border-t border-white/10 grid grid-cols-2 gap-2 bg-slate-950/50">
+              <button
+                type="button"
+                onClick={handleSaveCurrentInvoice}
+                className="py-2 px-3 rounded-xl bg-blue-600 text-white text-xs font-bold flex items-center justify-center gap-1"
+              >
+                <span className="material-icons text-sm">save</span> Save
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsMobileDrawerOpen(false);
+                  window.print();
+                }}
+                className="py-2 px-3 rounded-xl bg-emerald-600 text-white text-xs font-bold flex items-center justify-center gap-1"
+              >
+                <span className="material-icons text-sm">print</span> Print
+              </button>
+            </div>
+          </aside>
+        </div>
+      )}
+
       {/* Main Responsive Layout Wrapper */}
-      <div className="app-layout relative z-10 flex flex-col lg:flex-row justify-center items-center lg:items-start gap-6 p-4 sm:p-6 lg:p-8 max-w-[1720px] mx-auto">
-        {/* LEFT SIDEBAR: CARDS, CONTROLS & SAVED BILLS (NO PRINT) */}
-        <aside className="sidebar no-print w-full lg:w-[340px] flex-shrink-0 flex flex-col gap-4 animate-fade-in">
+      <div className="app-layout relative z-10 flex flex-col lg:flex-row justify-center items-center lg:items-start gap-5 lg:gap-6 p-3 sm:p-5 lg:p-8 pb-24 lg:pb-8 max-w-[1720px] mx-auto">
+        {/* MOBILE WORKSPACE: STEP-WISE INVOICE FLOW */}
+        {mobileTab === 'edit' && (
+          <section className="no-print lg:hidden w-full max-w-2xl flex flex-col gap-3 animate-fade-in">
+            {/* STEP 1: FULL-SCREEN ITEMS & GST ENTRY */}
+            {mobileStep === 1 && (
+              <div className="flex flex-col gap-2.5">
+                {/* 1-Line Context Pill + Search & Add */}
+                <div className="glass-card rounded-2xl p-2.5 shadow-md space-y-2">
+                  <div className="flex items-center justify-between text-[11px] px-1">
+                    <button
+                      type="button"
+                      onClick={() => setMobileStep(2)}
+                      className="text-brand-800 font-bold flex items-center gap-1 truncate"
+                    >
+                      <span className="material-icons text-sm">person</span>
+                      <span className="truncate">{customer.name}</span>
+                      <span className="material-icons text-xs text-slate-400">edit</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleToggleGst}
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold border flex-shrink-0 ${
+                        gstEnabled
+                          ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                          : 'bg-slate-100 text-slate-600 border-slate-300'
+                      }`}
+                    >
+                      {gstEnabled ? 'GST ON' : 'GST OFF'}
+                    </button>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <div className="flex-1 flex items-center bg-white border border-slate-300 rounded-xl px-3 py-2 gap-2 focus-within:ring-2 focus-within:ring-brand-500">
+                      <span className="material-icons text-slate-400 text-base">search</span>
+                      <input
+                        type="text"
+                        value={searchTerm}
+                        onChange={(e) => setSearchTerm(e.target.value)}
+                        placeholder="Search items, S/N, HSN..."
+                        className="w-full text-xs bg-transparent outline-none text-slate-800 font-medium"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setIsModalOpen(true)}
+                      className="px-3.5 py-2.5 rounded-xl bg-brand-900 text-white text-xs font-bold flex items-center gap-1 shadow active:scale-95 transition flex-shrink-0"
+                    >
+                      <span className="material-icons text-sm">add_circle</span> Add
+                    </button>
+                  </div>
+                </div>
+
+                {/* Touch-Friendly Line Item Cards */}
+                <div className="space-y-2.5">
+                  {filteredItems.map((item, index) => {
+                    const rowTaxable = parseFloat((item.rate * item.qty).toFixed(2));
+                    const itemGstRate = item.gstRate !== undefined ? item.gstRate : 18;
+                    const rowGst = gstEnabled ? parseFloat((rowTaxable * (itemGstRate / 100)).toFixed(2)) : 0;
+                    const rowAmount = parseFloat((rowTaxable + rowGst).toFixed(2));
+
+                    return (
+                      <div key={item.id} className="glass-card rounded-2xl p-3 shadow-md border border-white/60 space-y-2">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0 flex-1" onClick={() => handleStartEditRow(item)}>
+                            <div className="flex items-center gap-1.5">
+                              <span className="px-1.5 py-0.5 rounded-md bg-brand-100 text-brand-900 text-[10px] font-bold">
+                                #{index + 1}
+                              </span>
+                              <h4 className="text-xs font-bold text-slate-900 leading-snug break-words">
+                                {item.name}
+                              </h4>
+                            </div>
+                            {item.serial && (
+                              <p className="text-[10px] font-mono text-slate-600 mt-1 break-all">
+                                S/N: {item.serial}
+                              </p>
+                            )}
+                            <div className="flex flex-wrap items-center gap-2 mt-1 text-[10px] text-slate-600 font-medium">
+                              <span className="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 font-mono">
+                                HSN: {item.hsn}
+                              </span>
+                              <span>{item.unit}</span>
+                              <span>Rate: <strong className="text-slate-900">{formatINR(item.rate)}</strong></span>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-1 flex-shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => handleStartEditRow(item)}
+                              className="w-8 h-8 rounded-xl bg-blue-50 text-blue-700 hover:bg-blue-100 flex items-center justify-center transition"
+                              title="Edit Item"
+                            >
+                              <span className="material-icons text-base">edit</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteItem(item.id)}
+                              className="w-8 h-8 rounded-xl bg-red-50 text-red-600 hover:bg-red-100 flex items-center justify-center transition"
+                              title="Delete Item"
+                            >
+                              <span className="material-icons text-base">delete</span>
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="pt-2 border-t border-slate-200/80 flex flex-wrap items-center justify-between gap-2">
+                          <div className="inline-flex items-center border border-slate-300 rounded-xl bg-white overflow-hidden shadow-xs">
+                            <button
+                              type="button"
+                              onClick={() => handleUpdateQty(item.id, -1)}
+                              className="w-8 h-8 bg-slate-100 active:bg-slate-300 flex items-center justify-center text-slate-800"
+                            >
+                              <span className="material-icons text-base">remove</span>
+                            </button>
+                            <span className="px-3 text-xs font-extrabold text-slate-900">{item.qty}</span>
+                            <button
+                              type="button"
+                              onClick={() => handleUpdateQty(item.id, 1)}
+                              className="w-8 h-8 bg-slate-100 active:bg-slate-300 flex items-center justify-center text-slate-800"
+                            >
+                              <span className="material-icons text-base">add</span>
+                            </button>
+                          </div>
+
+                          {gstEnabled && (
+                            <div className="flex items-center gap-1 bg-slate-50 border border-slate-200 rounded-xl px-2 py-1">
+                              <span className="text-[10px] font-bold text-slate-600">GST</span>
+                              <input
+                                type="number"
+                                inputMode="decimal"
+                                min="0"
+                                max="100"
+                                step="any"
+                                value={itemGstRate}
+                                onChange={(e) => handleUpdateGstRate(item.id, e.target.value)}
+                                className="w-11 text-center text-xs font-bold border border-slate-300 rounded-lg py-0.5 bg-white outline-none focus:ring-1 focus:ring-brand-500"
+                              />
+                              <span className="text-[10px] font-bold text-slate-600">%</span>
+                              {itemGstRate !== 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleUpdateGstRate(item.id, '0')}
+                                  className="px-1.5 py-0.5 rounded-lg bg-amber-100 text-amber-900 text-[10px] font-bold"
+                                >
+                                  0%
+                                </button>
+                              )}
+                            </div>
+                          )}
+
+                          <div className="text-right ml-auto">
+                            <span className="text-xs font-extrabold text-slate-900 block font-mono">
+                              {formatINR(rowAmount)}
+                            </span>
+                            {gstEnabled && (
+                              <span className="text-[9.5px] text-slate-500 block">
+                                {itemGstRate > 0 ? `+GST ${formatINR(rowGst)}` : 'GST Exempt'}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* STEP 2: BILLING MODE, GST & CUSTOMER / BILL INFO */}
+            {mobileStep === 2 && (
+              <div className="flex flex-col gap-3">
+                {/* Document Type (Tax Invoice vs Quotation) & Billing Mode Card */}
+                <div className="glass-card rounded-2xl p-3 shadow-md space-y-2.5">
+                  <div className="grid grid-cols-2 gap-2 bg-slate-100 p-1 rounded-xl border border-slate-200">
+                    <button
+                      type="button"
+                      onClick={() => handleSwitchDocType('INVOICE')}
+                      className={`py-2 px-2 rounded-lg text-xs font-bold flex items-center justify-center gap-1 transition ${
+                        docType === 'INVOICE'
+                          ? 'bg-brand-800 text-white shadow'
+                          : 'text-slate-600'
+                      }`}
+                    >
+                      <span className="material-icons text-sm">receipt_long</span> Tax Invoice
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSwitchDocType('QUOTATION')}
+                      className={`py-2 px-2 rounded-lg text-xs font-bold flex items-center justify-center gap-1 transition ${
+                        docType === 'QUOTATION'
+                          ? 'bg-indigo-700 text-white shadow'
+                          : 'text-slate-600'
+                      }`}
+                    >
+                      <span className="material-icons text-sm">request_quote</span> Quotation
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2 bg-slate-100 p-1 rounded-xl border border-slate-200">
+                    <button
+                      type="button"
+                      onClick={handleSwitchToRetail}
+                      className={`py-2 px-2 rounded-lg text-xs font-bold flex items-center justify-center gap-1 transition ${
+                        invoiceMode === 'RETAIL'
+                          ? 'bg-brand-800 text-white shadow'
+                          : 'text-slate-600'
+                      }`}
+                    >
+                      <span className="material-icons text-sm">shopping_bag</span> Retail
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleSwitchToWholesale}
+                      className={`py-2 px-2 rounded-lg text-xs font-bold flex items-center justify-center gap-1 transition ${
+                        invoiceMode === 'WHOLESALE' || invoiceMode === 'B2B'
+                          ? 'bg-emerald-700 text-white shadow'
+                          : 'text-slate-600'
+                      }`}
+                    >
+                      <span className="material-icons text-sm">storefront</span> Wholesale
+                    </button>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleToggleGst}
+                    className={`w-full py-2 px-3 rounded-xl text-xs font-bold flex items-center justify-between transition ${
+                      gstEnabled
+                        ? 'bg-gradient-to-r from-emerald-700 to-teal-600 text-white shadow'
+                        : 'bg-slate-100 text-slate-700 border border-slate-200'
+                    }`}
+                  >
+                    <span className="flex items-center gap-1.5">
+                      <span className="material-icons text-base">{gstEnabled ? 'toggle_on' : 'toggle_off'}</span>
+                      {gstEnabled ? 'GST Enabled (18% Default)' : 'GST Enable'}
+                    </span>
+                    <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${
+                      gstEnabled ? 'bg-white/20 text-white' : 'bg-white text-slate-600'
+                    }`}>
+                      {gstEnabled ? 'ON' : 'OFF'}
+                    </span>
+                  </button>
+                </div>
+
+                {/* Customer & Bill Info Form */}
+                <div className="glass-card rounded-2xl p-3.5 shadow-md space-y-2.5 text-xs">
+                  <div className="flex items-center justify-between border-b border-slate-200 pb-2">
+                    <span className="text-[11px] font-bold text-slate-800 uppercase tracking-wider flex items-center gap-1.5">
+                      <span className="material-icons text-sm text-brand-800">person</span>
+                      {docType === 'QUOTATION' ? 'Customer & Quotation Info' : 'Customer & Bill Info'}
+                    </span>
+                    <span className="text-[10px] font-semibold text-slate-500">Step 2 of 3</span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">
+                        {docType === 'QUOTATION' ? 'Quotation For' : 'Billed To'}
+                      </label>
+                      <input
+                        type="text"
+                        value={customer.name}
+                        onChange={(e) => setCustomer({ ...customer, name: e.target.value })}
+                        className="w-full border border-slate-300 rounded-xl px-3 py-2 bg-white font-semibold text-slate-900 outline-none focus:ring-2 focus:ring-brand-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Contact</label>
+                      <input
+                        type="text"
+                        value={customer.contact}
+                        onChange={(e) => setCustomer({ ...customer, contact: e.target.value })}
+                        className="w-full border border-slate-300 rounded-xl px-3 py-2 bg-white text-slate-900 outline-none focus:ring-2 focus:ring-brand-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Address</label>
+                      <input
+                        type="text"
+                        value={customer.address}
+                        onChange={(e) => setCustomer({ ...customer, address: e.target.value })}
+                        className="w-full border border-slate-300 rounded-xl px-3 py-2 bg-white text-slate-900 outline-none focus:ring-2 focus:ring-brand-500"
+                      />
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">
+                          {docType === 'QUOTATION' ? 'Quotation No' : 'Invoice No'}
+                        </label>
+                        <input
+                          type="text"
+                          value={invNo}
+                          onChange={(e) => setInvNo(e.target.value)}
+                          className="w-full border border-slate-300 rounded-xl px-2.5 py-2 bg-white font-bold text-slate-900 outline-none focus:ring-2 focus:ring-brand-500"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Date</label>
+                        <input
+                          type="text"
+                          value={invDate}
+                          onChange={(e) => setInvDate(e.target.value)}
+                          className="w-full border border-slate-300 rounded-xl px-2.5 py-2 bg-white text-slate-900 outline-none focus:ring-2 focus:ring-brand-500"
+                        />
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">
+                          {docType === 'QUOTATION' ? 'Valid For' : 'Payment Mode'}
+                        </label>
+                        {docType === 'QUOTATION' ? (
+                          <input
+                            type="text"
+                            value={quotationValidity}
+                            onChange={(e) => setQuotationValidity(e.target.value)}
+                            className="w-full border border-slate-300 rounded-xl px-2.5 py-2 bg-white text-slate-900 outline-none focus:ring-2 focus:ring-indigo-500"
+                          />
+                        ) : (
+                          <input
+                            type="text"
+                            value={payMode}
+                            onChange={(e) => setPayMode(e.target.value)}
+                            className="w-full border border-slate-300 rounded-xl px-2.5 py-2 bg-white text-slate-900 outline-none focus:ring-2 focus:ring-brand-500"
+                          />
+                        )}
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">State / Supply</label>
+                        <input
+                          type="text"
+                          value={place}
+                          onChange={(e) => {
+                            setPlace(e.target.value);
+                            setCustomer({ ...customer, state: e.target.value });
+                          }}
+                          className="w-full border border-slate-300 rounded-xl px-2.5 py-2 bg-white text-slate-900 outline-none focus:ring-2 focus:ring-brand-500"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* STEP 3: REVIEW TOTALS, SAVE & PRINT */}
+            {mobileStep === 3 && (
+              <div className="flex flex-col gap-3">
+                {/* Compact 3-Column KPI Strip */}
+                <div className="grid grid-cols-3 gap-2">
+                  <div className="glass-card rounded-2xl p-2.5 shadow-md border-l-4 border-brand-800">
+                    <span className="text-[9px] font-bold text-slate-500 uppercase block">Items</span>
+                    <span className="text-base font-extrabold text-slate-900">{totals.totalCount}</span>
+                  </div>
+                  <div className="glass-card rounded-2xl p-2.5 shadow-md border-l-4 border-blue-600">
+                    <span className="text-[9px] font-bold text-slate-500 uppercase block">Qty</span>
+                    <span className="text-base font-extrabold text-slate-900">{totals.totalUnits}</span>
+                  </div>
+                  <div className="glass-card rounded-2xl p-2.5 shadow-md border-l-4 border-emerald-600">
+                    <span className="text-[9px] font-bold text-slate-500 uppercase block">Mode</span>
+                    <span className="text-xs font-extrabold text-emerald-700 block mt-0.5">
+                      {invoiceMode === 'RETAIL' ? 'RETAIL' : 'WHOLESALE'}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Bill Summary Snapshot */}
+                <div className="glass-card rounded-2xl p-3.5 shadow-md text-xs space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-slate-900">{customer.name}</span>
+                    <button
+                      type="button"
+                      onClick={() => setMobileStep(2)}
+                      className="text-[11px] font-bold text-brand-700"
+                    >
+                      Edit Details
+                    </button>
+                  </div>
+                  <p className="text-[11px] text-slate-600">
+                    {customer.address} • {customer.contact}
+                  </p>
+                  <p className="text-[11px] text-slate-600">
+                    {docType === 'QUOTATION' ? 'Quotation:' : 'Invoice:'} <strong>{invNo}</strong> • {invDate} •{' '}
+                    {docType === 'QUOTATION' ? `Valid: ${quotationValidity}` : payMode}
+                  </p>
+                </div>
+
+                {/* Totals Breakdown Card */}
+                <div className="glass-card rounded-2xl p-4 shadow-lg space-y-2 text-xs">
+                  <div className="flex justify-between">
+                    <span className="text-slate-600 font-semibold">{gstEnabled ? 'Taxable Amount' : 'Sub Total'}</span>
+                    <span className="font-bold font-mono">{formatINR(gstEnabled ? totals.taxableSubtotal : totals.subtotal)}</span>
+                  </div>
+                  {gstEnabled && (
+                    <>
+                      <div className="flex justify-between text-[11px] text-slate-600">
+                        <span>CGST / SGST</span>
+                        <span className="font-mono">{formatINR(totals.cgst)} + {formatINR(totals.sgst)}</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-slate-600 font-semibold">Total GST</span>
+                        <span className="font-bold font-mono">{formatINR(totals.totalGst)}</span>
+                      </div>
+                      <div className="pt-1">
+                        <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">GST Status</label>
+                        <input
+                          type="text"
+                          value={gstStatus}
+                          onChange={(e) => setGstStatus(e.target.value)}
+                          className="w-full border border-slate-300 rounded-xl px-3 py-1.5 bg-white text-xs font-medium outline-none focus:ring-2 focus:ring-brand-500"
+                        />
+                      </div>
+                    </>
+                  )}
+                  {hasRoundOff && (
+                    <div className="flex justify-between">
+                      <span className="text-slate-600 font-semibold">Round Off</span>
+                      <span className="font-bold font-mono">
+                        {totals.roundOff >= 0 ? `+${formatINR(totals.roundOff)}` : formatINR(totals.roundOff)}
+                      </span>
+                    </div>
+                  )}
+                  <div className="pt-2 border-t border-slate-200 flex justify-between items-center">
+                    <span className="text-sm font-extrabold text-slate-900">Grand Total</span>
+                    <span className="text-base font-extrabold text-emerald-700 font-mono">{formatINR(totals.totalSum)}</span>
+                  </div>
+                  <p className="text-[10px] text-slate-500">{numberToWords(totals.totalSum)}</p>
+                </div>
+
+                {/* Quick Review Actions */}
+                <div className="grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setMobileTab('preview')}
+                    className="py-2.5 px-3 rounded-xl bg-white border border-slate-300 text-slate-800 text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm"
+                  >
+                    <span className="material-icons text-sm">visibility</span> A4 Preview
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleSaveCurrentInvoice}
+                    className="py-2.5 px-3 rounded-xl bg-blue-600 text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow"
+                  >
+                    <span className="material-icons text-sm">save</span> {docType === 'QUOTATION' ? 'Save Quote' : 'Save Bill'}
+                  </button>
+                </div>
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* MOBILE WORKSPACE: SAVED BILLS & COMPANY ASSETS TAB */}
+        {mobileTab === 'bills' && (
+          <section className="no-print lg:hidden w-full max-w-2xl flex flex-col gap-4 animate-fade-in">
+            {/* Company Header Assets & Contact */}
+            <div className="glass-card rounded-2xl p-4 shadow-md space-y-3 text-xs">
+              <h3 className="text-xs font-bold text-slate-800 uppercase tracking-wider flex items-center gap-1.5">
+                <span className="material-icons text-sm text-brand-800">business</span>
+                Company Contact & Assets
+              </h3>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Mobile</label>
+                  <input
+                    type="text"
+                    value={companyMobile}
+                    onChange={(e) => setCompanyMobile(e.target.value)}
+                    className="w-full border border-slate-300 rounded-xl px-3 py-2 bg-white font-semibold"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Email</label>
+                  <input
+                    type="text"
+                    value={companyEmail}
+                    onChange={(e) => setCompanyEmail(e.target.value)}
+                    className="w-full border border-slate-300 rounded-xl px-3 py-2 bg-white font-semibold"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-2.5 pt-1">
+                <label
+                  htmlFor="logoFileInput"
+                  className="py-2.5 px-3 rounded-xl bg-slate-100 border border-slate-300 text-slate-800 font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <span className="material-icons text-sm">add_photo_alternate</span>
+                  {logoUrl ? 'Change Logo' : 'Add Logo'}
+                </label>
+                <label
+                  htmlFor="signFileInput"
+                  className="py-2.5 px-3 rounded-xl bg-slate-100 border border-slate-300 text-slate-800 font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <span className="material-icons text-sm">gesture</span>
+                  {signUrl ? 'Change Sign' : 'Add Sign'}
+                </label>
+              </div>
+            </div>
+
+            {/* Saved Bills List */}
+            <div className="glass-card rounded-2xl p-4 shadow-md">
+              <div className="flex items-center justify-between pb-2.5 border-b border-slate-200">
+                <span className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                  <span className="material-icons text-base text-brand-800">folder_special</span>
+                  Saved Bills ({savedBills.length})
+                </span>
+                <button
+                  onClick={handleClearAllData}
+                  className="text-xs font-semibold text-red-600 flex items-center gap-1"
+                >
+                  <span className="material-icons text-sm">delete_sweep</span> Clear All
+                </button>
+              </div>
+              <div className="divide-y divide-slate-100 mt-1">
+                {savedBills.length === 0 ? (
+                  <div className="py-8 text-center text-xs text-slate-400 font-medium">
+                    No saved bills yet. Tap "Save" in the bottom bar to save this invoice.
+                  </div>
+                ) : (
+                  savedBills.map((inv) => {
+                    const isQuote = inv.docType === 'QUOTATION' || inv.invoiceNo?.startsWith('QT-');
+                    return (
+                      <div key={inv.invoiceNo} className="py-3 flex items-center justify-between gap-2">
+                        <div className="flex-1 min-w-0" onClick={() => handleLoadInvoice(inv)}>
+                          <div className="font-bold text-brand-800 text-xs truncate flex items-center gap-1.5">
+                            <span>{inv.invoiceNo}</span>
+                            {isQuote && (
+                              <span className="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-800 text-[9px] font-extrabold uppercase">
+                                Quote
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[11px] text-slate-500 truncate">
+                            {inv.customer ? inv.customer.name : 'Customer'} • {inv.date}
+                          </div>
+                          <div className="text-xs font-bold text-emerald-700">
+                            {formatINR(inv.totals ? inv.totals.totalSum : 0)}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            onClick={() => handleLoadInvoice(inv)}
+                            className="px-3 py-2 rounded-xl bg-blue-50 text-brand-800 text-xs font-bold"
+                          >
+                            Load
+                          </button>
+                          <button
+                            onClick={() => handleDeleteSavedInvoice(inv.invoiceNo)}
+                            className="w-9 h-9 rounded-xl bg-red-50 text-red-600 flex items-center justify-center"
+                          >
+                            <span className="material-icons text-base">close</span>
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          </section>
+        )}
+
+        {/* LEFT SIDEBAR: CARDS, CONTROLS & SAVED BILLS (DESKTOP ONLY, NO PRINT) */}
+        <aside className="sidebar no-print hidden lg:flex w-full lg:w-[340px] flex-shrink-0 flex-col gap-4 animate-fade-in">
           {/* Brand & Hub Status Card */}
           <div className="glass-card rounded-2xl p-4 shadow-xl flex items-center justify-between border border-white/40 hover-glow">
             <div className="flex items-center gap-3">
@@ -709,6 +1643,69 @@ export const InvoiceDashboard: React.FC = () => {
             </button>
           </div>
 
+          {/* Quotation Card (Above Saved Bills Card on Wide Screens) */}
+          <div className="glass-card rounded-2xl p-4 shadow-xl border border-white/40 flex flex-col gap-2.5">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-bold text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
+                <span className="material-icons text-sm text-indigo-700">request_quote</span> Quotation
+              </span>
+              <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                docType === 'QUOTATION'
+                  ? 'bg-indigo-100 text-indigo-800 border-indigo-200'
+                  : 'bg-brand-100 text-brand-800 border-brand-200'
+              }`}>
+                {docType === 'QUOTATION' ? 'Quotation Active' : 'Tax Invoice'}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 bg-slate-100/80 p-1 rounded-xl border border-slate-200/60">
+              <button
+                type="button"
+                onClick={() => handleSwitchDocType('INVOICE')}
+                className={`py-2 px-2.5 rounded-lg text-xs font-bold flex items-center justify-center gap-1 transition-all ${
+                  docType === 'INVOICE'
+                    ? 'bg-gradient-to-r from-brand-900 to-brand-800 text-white shadow-md'
+                    : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
+                }`}
+              >
+                <span className="material-icons text-sm">receipt_long</span>
+                Tax Invoice
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSwitchDocType('QUOTATION')}
+                className={`py-2 px-2.5 rounded-lg text-xs font-bold flex items-center justify-center gap-1 transition-all ${
+                  docType === 'QUOTATION'
+                    ? 'bg-gradient-to-r from-indigo-700 to-violet-700 text-white shadow-md'
+                    : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
+                }`}
+              >
+                <span className="material-icons text-sm">request_quote</span>
+                Quotation
+              </button>
+            </div>
+
+            {docType === 'QUOTATION' && (
+              <div className="flex items-center gap-2 bg-indigo-50/70 border border-indigo-200/80 rounded-xl px-2.5 py-1.5">
+                <span className="text-[10.5px] font-bold text-indigo-900 whitespace-nowrap">Valid For:</span>
+                <input
+                  type="text"
+                  value={quotationValidity}
+                  onChange={(e) => setQuotationValidity(e.target.value)}
+                  className="w-full text-xs font-semibold bg-white border border-indigo-200 rounded-lg px-2 py-1 text-slate-900 outline-none focus:ring-1 focus:ring-indigo-500"
+                />
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={handleCreateNewQuotation}
+              className="w-full bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-700 hover:to-violet-700 active:scale-95 text-white font-semibold text-xs py-2 px-3 rounded-xl shadow-md flex items-center justify-center gap-1.5 transition"
+            >
+              <span className="material-icons text-sm">note_add</span> New Quotation
+            </button>
+          </div>
+
           {/* Stored Local Bills Drawer */}
           <div className="glass-card rounded-2xl p-4 shadow-xl border border-white/40 flex flex-col">
             <div className="flex items-center justify-between pb-2.5 border-b border-slate-200">
@@ -731,43 +1728,51 @@ export const InvoiceDashboard: React.FC = () => {
                   No saved bills found in IndexedDB.<br />Click "Save Bill" to store invoices here.
                 </div>
               ) : (
-                savedBills.map((inv) => (
-                  <div
-                    key={inv.invoiceNo}
-                    className="py-2.5 flex items-center justify-between text-xs hover:bg-white/80 px-2 rounded-xl transition-all group"
-                  >
+                savedBills.map((inv) => {
+                  const isQuote = inv.docType === 'QUOTATION' || inv.invoiceNo?.startsWith('QT-');
+                  return (
                     <div
-                      className="cursor-pointer flex-1 min-w-0"
-                      onClick={() => handleLoadInvoice(inv)}
+                      key={inv.invoiceNo}
+                      className="py-2.5 flex items-center justify-between text-xs hover:bg-white/80 px-2 rounded-xl transition-all group"
                     >
-                      <div className="font-bold text-brand-800 text-[11.5px] truncate flex items-center gap-1">
-                        <span>{inv.invoiceNo}</span>
-                      </div>
-                      <div className="text-[10px] text-slate-500 truncate">
-                        {inv.customer ? inv.customer.name : 'Customer'} • {inv.date}
-                      </div>
-                      <div className="text-[11px] font-semibold text-emerald-700">
-                        {formatINR(inv.totals ? inv.totals.totalSum : 0)}
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-1 opacity-80 group-hover:opacity-100">
-                      <button
+                      <div
+                        className="cursor-pointer flex-1 min-w-0"
                         onClick={() => handleLoadInvoice(inv)}
-                        title="Load Bill"
-                        className="text-brand-800 hover:bg-blue-100 p-1.5 rounded-lg transition"
                       >
-                        <span className="material-icons text-[15px]">drive_file_move</span>
-                      </button>
-                      <button
-                        onClick={() => handleDeleteSavedInvoice(inv.invoiceNo)}
-                        title="Delete Bill"
-                        className="text-red-500 hover:bg-red-50 p-1.5 rounded-lg transition"
-                      >
-                        <span className="material-icons text-[15px]">close</span>
-                      </button>
+                        <div className="font-bold text-brand-800 text-[11.5px] truncate flex items-center gap-1.5">
+                          <span>{inv.invoiceNo}</span>
+                          {isQuote && (
+                            <span className="px-1.5 py-0.2 rounded bg-indigo-100 text-indigo-800 text-[9px] font-extrabold uppercase">
+                              Quote
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[10px] text-slate-500 truncate">
+                          {inv.customer ? inv.customer.name : 'Customer'} • {inv.date}
+                        </div>
+                        <div className="text-[11px] font-semibold text-emerald-700">
+                          {formatINR(inv.totals ? inv.totals.totalSum : 0)}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1 opacity-80 group-hover:opacity-100">
+                        <button
+                          onClick={() => handleLoadInvoice(inv)}
+                          title="Load Bill"
+                          className="text-brand-800 hover:bg-blue-100 p-1.5 rounded-lg transition"
+                        >
+                          <span className="material-icons text-[15px]">drive_file_move</span>
+                        </button>
+                        <button
+                          onClick={() => handleDeleteSavedInvoice(inv.invoiceNo)}
+                          title="Delete Bill"
+                          className="text-red-500 hover:bg-red-50 p-1.5 rounded-lg transition"
+                        >
+                          <span className="material-icons text-[15px]">close</span>
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                ))
+                  );
+                })
               )}
             </div>
           </div>
@@ -778,7 +1783,11 @@ export const InvoiceDashboard: React.FC = () => {
         </aside>
 
         {/* RIGHT: INVOICE CANVAS (A4 PRINTABLE VIEWPORT) */}
-        <div className="sheet-scroller flex justify-center w-full">
+        <div
+          className={`sheet-scroller w-full justify-start lg:justify-center ${
+            mobileTab === 'preview' ? 'flex' : 'hidden lg:flex print:block'
+          }`}
+        >
           <main
             className="a4-sheet bg-white p-[10mm_12mm] shadow-[0_24px_60px_rgba(0,0,0,0.55)] border border-slate-800 flex flex-col text-slate-900 rounded-sm animate-scale-up"
             id="invoiceArea"
@@ -867,113 +1876,134 @@ export const InvoiceDashboard: React.FC = () => {
 
             {/* Banner */}
             <div className={`invoice-banner text-white text-center text-xs font-bold tracking-widest py-1 border-x-[1.5px] border-slate-800 transition-colors ${
-              invoiceMode === 'RETAIL' ? 'bg-brand-800' : 'bg-gradient-to-r from-emerald-800 via-teal-800 to-emerald-900'
+              docType === 'QUOTATION'
+                ? 'bg-indigo-800'
+                : invoiceMode === 'RETAIL'
+                  ? 'bg-brand-800'
+                  : 'bg-gradient-to-r from-emerald-800 via-teal-800 to-emerald-900'
             }`}>
-              TAX INVOICE
+              {docType === 'QUOTATION' ? 'QUOTATION' : 'TAX INVOICE'}
             </div>
 
             {/* Customer & Bill Info Grid */}
-            <div className="meta-grid grid grid-cols-2 border-[1.5px] border-slate-800 border-t-0 text-[11px] print:text-[10px]">
+            <div className="meta-grid grid grid-cols-2 border-[1.5px] border-slate-800 border-t-0 text-[10.5px] leading-tight print:text-[9.5px]">
               {/* Left: Customer Details (Editable) */}
-              <div className="p-2 print:p-1.5 border-r-[1.5px] border-slate-800 space-y-1 print:space-y-0.5">
-                <div className="flex items-center">
-                  <span className="w-24 font-semibold text-slate-700">Billed To:</span>
+              <div className="px-2 py-1 print:px-1.5 print:py-0.5 border-r-[1.5px] border-slate-800 space-y-0.5 print:space-y-0">
+                <div className="flex items-center leading-tight">
+                  <span className="w-24 shrink-0 font-semibold text-slate-700">
+                    {docType === 'QUOTATION' ? 'Quotation For:' : 'Billed To:'}
+                  </span>
                   <input
                     type="text"
                     value={customer.name}
                     onChange={(e) => setCustomer({ ...customer, name: e.target.value })}
-                    className="editable-field font-bold text-slate-900 flex-1 hover:bg-slate-100 focus:bg-blue-50 px-1 py-0.5 rounded outline-none border border-transparent focus:border-blue-500 transition"
+                    className="editable-field font-bold text-slate-900 flex-1 min-w-0 hover:bg-slate-100 focus:bg-blue-50 px-1 py-0 leading-tight rounded outline-none border border-transparent focus:border-blue-500 transition"
                   />
                 </div>
                 {invoiceMode === 'B2B' && (
-                  <div className="flex items-center text-emerald-900 font-bold bg-emerald-50/80 p-0.5 rounded border border-emerald-300">
-                    <span className="w-24 font-semibold text-emerald-950">Buyer GSTIN:</span>
+                  <div className="flex items-center leading-tight text-emerald-900 font-bold bg-emerald-50/80 px-0.5 py-0 rounded border border-emerald-300">
+                    <span className="w-24 shrink-0 font-semibold text-emerald-950">Buyer GSTIN:</span>
                     <input
                       type="text"
                       value={gstinBuyer}
                       onChange={(e) => setGstinBuyer(e.target.value)}
                       placeholder="e.g. 18AAAAA0000A1Z5"
-                      className="editable-field font-mono font-bold text-emerald-950 flex-1 hover:bg-white focus:bg-white px-1 py-0.5 rounded outline-none border border-transparent focus:border-emerald-500 transition"
+                      className="editable-field font-mono font-bold text-emerald-950 flex-1 min-w-0 hover:bg-white focus:bg-white px-1 py-0 leading-tight rounded outline-none border border-transparent focus:border-emerald-500 transition"
                     />
                   </div>
                 )}
-                <div className="flex items-center">
-                  <span className="w-24 font-semibold text-slate-700">Address:</span>
+                <div className="flex items-center leading-tight">
+                  <span className="w-24 shrink-0 font-semibold text-slate-700">Address:</span>
                   <input
                     type="text"
                     value={customer.address}
                     onChange={(e) => setCustomer({ ...customer, address: e.target.value })}
-                    className="editable-field text-slate-900 flex-1 hover:bg-slate-100 focus:bg-blue-50 px-1 py-0.5 rounded outline-none border border-transparent focus:border-blue-500 transition"
+                    className="editable-field text-slate-900 flex-1 min-w-0 hover:bg-slate-100 focus:bg-blue-50 px-1 py-0 leading-tight rounded outline-none border border-transparent focus:border-blue-500 transition"
                   />
                 </div>
-                <div className="flex items-center">
-                  <span className="w-24 font-semibold text-slate-700">Contact:</span>
+                <div className="flex items-center leading-tight">
+                  <span className="w-24 shrink-0 font-semibold text-slate-700">Contact:</span>
                   <input
                     type="text"
                     value={customer.contact}
                     onChange={(e) => setCustomer({ ...customer, contact: e.target.value })}
-                    className="editable-field text-slate-900 flex-1 hover:bg-slate-100 focus:bg-blue-50 px-1 py-0.5 rounded outline-none border border-transparent focus:border-blue-500 transition"
+                    className="editable-field text-slate-900 flex-1 min-w-0 hover:bg-slate-100 focus:bg-blue-50 px-1 py-0 leading-tight rounded outline-none border border-transparent focus:border-blue-500 transition"
                   />
                 </div>
-                <div className="flex items-center">
-                  <span className="w-24 font-semibold text-slate-700">State / Code:</span>
+                <div className="flex items-center leading-tight">
+                  <span className="w-24 shrink-0 font-semibold text-slate-700">State / Code:</span>
                   <input
                     type="text"
                     value={customer.state}
                     onChange={(e) => setCustomer({ ...customer, state: e.target.value })}
-                    className="editable-field text-slate-900 flex-1 hover:bg-slate-100 focus:bg-blue-50 px-1 py-0.5 rounded outline-none border border-transparent focus:border-blue-500 transition"
+                    className="editable-field text-slate-900 flex-1 min-w-0 hover:bg-slate-100 focus:bg-blue-50 px-1 py-0 leading-tight rounded outline-none border border-transparent focus:border-blue-500 transition"
                   />
                 </div>
               </div>
 
-              {/* Right: Invoice Metadata (Editable) */}
-              <div className="p-2 print:p-1.5 space-y-1 print:space-y-0.5">
-                <div className="flex items-center">
-                  <span className="w-28 font-semibold text-slate-700">Invoice No:</span>
+              {/* Right: Invoice / Quotation Metadata (Editable) */}
+              <div className="px-2 py-1 print:px-1.5 print:py-0.5 space-y-0.5 print:space-y-0">
+                <div className="flex items-center leading-tight">
+                  <span className="w-[98px] shrink-0 font-semibold text-slate-700">
+                    {docType === 'QUOTATION' ? 'Quotation No:' : 'Invoice No:'}
+                  </span>
                   <input
                     type="text"
                     value={invNo}
                     onChange={(e) => setInvNo(e.target.value)}
-                    className="editable-field font-bold text-slate-900 flex-1 hover:bg-slate-100 focus:bg-blue-50 px-1 py-0.5 rounded outline-none border border-transparent focus:border-blue-500 transition"
+                    className="editable-field font-bold text-slate-900 flex-1 min-w-0 hover:bg-slate-100 focus:bg-blue-50 px-1 py-0 leading-tight rounded outline-none border border-transparent focus:border-blue-500 transition"
                   />
                 </div>
                 {invoiceMode === 'B2B' && (
-                  <div className="flex items-center text-emerald-900 font-bold bg-emerald-50/80 p-0.5 rounded border border-emerald-300">
-                    <span className="w-28 font-semibold text-emerald-950">Seller GSTIN:</span>
+                  <div className="flex items-center leading-tight text-emerald-900 font-bold bg-emerald-50/80 px-0.5 py-0 rounded border border-emerald-300">
+                    <span className="w-[98px] shrink-0 font-semibold text-emerald-950">Seller GSTIN:</span>
                     <input
                       type="text"
                       value={gstinSeller}
                       onChange={(e) => setGstinSeller(e.target.value)}
                       placeholder="e.g. 18XXXXX0000X1Z1"
-                      className="editable-field font-mono font-bold text-emerald-950 flex-1 hover:bg-white focus:bg-white px-1 py-0.5 rounded outline-none border border-transparent focus:border-emerald-500 transition"
+                      className="editable-field font-mono font-bold text-emerald-950 flex-1 min-w-0 hover:bg-white focus:bg-white px-1 py-0 leading-tight rounded outline-none border border-transparent focus:border-emerald-500 transition"
                     />
                   </div>
                 )}
-                <div className="flex items-center">
-                  <span className="w-28 font-semibold text-slate-700">Invoice Date:</span>
+                <div className="flex items-center leading-tight">
+                  <span className="w-[98px] shrink-0 font-semibold text-slate-700">
+                    {docType === 'QUOTATION' ? 'Quotation Date:' : 'Invoice Date:'}
+                  </span>
                   <input
                     type="text"
                     value={invDate}
                     onChange={(e) => setInvDate(e.target.value)}
-                    className="editable-field text-slate-900 flex-1 hover:bg-slate-100 focus:bg-blue-50 px-1 py-0.5 rounded outline-none border border-transparent focus:border-blue-500 transition"
+                    className="editable-field text-slate-900 flex-1 min-w-0 hover:bg-slate-100 focus:bg-blue-50 px-1 py-0 leading-tight rounded outline-none border border-transparent focus:border-blue-500 transition"
                   />
                 </div>
-                <div className="flex items-center">
-                  <span className="w-28 font-semibold text-slate-700">Payment Mode:</span>
-                  <input
-                    type="text"
-                    value={payMode}
-                    onChange={(e) => setPayMode(e.target.value)}
-                    className="editable-field text-slate-900 flex-1 hover:bg-slate-100 focus:bg-blue-50 px-1 py-0.5 rounded outline-none border border-transparent focus:border-blue-500 transition"
-                  />
+                <div className="flex items-center leading-tight">
+                  <span className="w-[98px] shrink-0 font-semibold text-slate-700">
+                    {docType === 'QUOTATION' ? 'Valid For:' : 'Payment Mode:'}
+                  </span>
+                  {docType === 'QUOTATION' ? (
+                    <input
+                      type="text"
+                      value={quotationValidity}
+                      onChange={(e) => setQuotationValidity(e.target.value)}
+                      className="editable-field text-slate-900 flex-1 min-w-0 hover:bg-slate-100 focus:bg-blue-50 px-1 py-0 leading-tight rounded outline-none border border-transparent focus:border-blue-500 transition"
+                    />
+                  ) : (
+                    <input
+                      type="text"
+                      value={payMode}
+                      onChange={(e) => setPayMode(e.target.value)}
+                      className="editable-field text-slate-900 flex-1 min-w-0 hover:bg-slate-100 focus:bg-blue-50 px-1 py-0 leading-tight rounded outline-none border border-transparent focus:border-blue-500 transition"
+                    />
+                  )}
                 </div>
-                <div className="flex items-center">
-                  <span className="w-28 font-semibold text-slate-700">Place of Supply:</span>
+                <div className="flex items-center leading-tight">
+                  <span className="w-[98px] shrink-0 font-semibold text-slate-700">Place of Supply:</span>
                   <input
                     type="text"
                     value={place}
                     onChange={(e) => setPlace(e.target.value)}
-                    className="editable-field text-slate-900 flex-1 hover:bg-slate-100 focus:bg-blue-50 px-1 py-0.5 rounded outline-none border border-transparent focus:border-blue-500 transition"
+                    className="editable-field text-slate-900 flex-1 min-w-0 hover:bg-slate-100 focus:bg-blue-50 px-1 py-0 leading-tight rounded outline-none border border-transparent focus:border-blue-500 transition"
                   />
                 </div>
               </div>
@@ -1200,7 +2230,7 @@ export const InvoiceDashboard: React.FC = () => {
                 )}
                 <tr className="bg-slate-50 font-medium">
                   <td colSpan={3} className="py-1.5 px-2 border-r border-slate-800 text-[10px]">
-                    Amount Chargeable: {numberToWords(totals.totalSum)}
+                    {docType === 'QUOTATION' ? 'Estimated Total:' : 'Amount Chargeable:'} {numberToWords(totals.totalSum)}
                   </td>
                   <td className="py-1.5 px-2 text-right font-bold text-xs bg-slate-100 border-r border-slate-800 whitespace-nowrap">
                     Grand Total:
@@ -1216,12 +2246,22 @@ export const InvoiceDashboard: React.FC = () => {
             <div className="invoice-footer mt-1.5 print:mt-1 border-[1.5px] border-slate-800 grid grid-cols-[1.6fr_1fr] text-[9.5px]">
               <div className="p-2 print:p-1.5 border-r-[1.5px] border-slate-800 space-y-1 print:space-y-0.5">
                 <h4 className="font-bold underline text-[10px]">Terms & Conditions:</h4>
-                <ol className="list-decimal pl-3 space-y-0.5 leading-tight">
-                  <li>Warranty as per manufacturer terms (DVR / Camera / HDD).</li>
-                  <li>Burnt, broken, water-damaged, or tampered parts not covered under warranty.</li>
-                  <li>Goods once sold will not be refunded or exchanged.</li>
-                </ol>
-                <div className="pt-2 print:pt-1 font-medium">Customer Signature: __________________________</div>
+                {docType === 'QUOTATION' ? (
+                  <ol className="list-decimal pl-3 space-y-0.5 leading-tight">
+                    <li>This quotation is valid for {quotationValidity || '15 Days'} from the date of issue.</li>
+                    <li>Warranty as per manufacturer terms (DVR / Camera / HDD).</li>
+                    <li>Delivery & installation schedule subject to order confirmation.</li>
+                  </ol>
+                ) : (
+                  <ol className="list-decimal pl-3 space-y-0.5 leading-tight">
+                    <li>Warranty as per manufacturer terms (DVR / Camera / HDD).</li>
+                    <li>Burnt, broken, water-damaged, or tampered parts not covered under warranty.</li>
+                    <li>Goods once sold will not be refunded or exchanged.</li>
+                  </ol>
+                )}
+                <div className="pt-2 print:pt-1 font-medium">
+                  {docType === 'QUOTATION' ? 'Accepted By: _______________________________' : 'Customer Signature: __________________________'}
+                </div>
               </div>
 
               <div className="p-2 print:p-1.5 flex flex-col justify-between text-right relative">
@@ -1274,10 +2314,103 @@ export const InvoiceDashboard: React.FC = () => {
             </div>
 
             <div className="text-center font-bold text-[10px] text-brand-800 tracking-wider mt-2 print:mt-1">
-              Thank you for your business!
+              Thank you for visiting us!
             </div>
           </main>
         </div>
+      </div>
+
+      {/* Sticky Mobile Bottom Stepper & Action Bar */}
+      <div className="no-print lg:hidden fixed bottom-0 inset-x-0 z-40 glass-card-dark border-t border-white/15 px-3 py-2 flex items-center justify-between gap-2 text-white">
+        <div className="min-w-0">
+          <span className="text-[9px] uppercase tracking-wider text-slate-300 block">
+            {mobileTab === 'edit' ? `Step ${mobileStep}/3 • Total` : 'Grand Total'}
+          </span>
+          <span className="text-sm font-extrabold text-emerald-400 font-mono truncate block">
+            {formatINR(totals.totalSum)}
+          </span>
+        </div>
+
+        {mobileTab === 'edit' ? (
+          <div className="flex items-center gap-1.5 flex-shrink-0">
+            {mobileStep === 1 && (
+              <button
+                type="button"
+                onClick={() => setMobileStep(2)}
+                className="px-4 py-2 rounded-xl bg-brand-600 hover:bg-brand-500 text-xs font-bold flex items-center gap-1 shadow"
+              >
+                Next: Details <span className="material-icons text-sm">arrow_forward</span>
+              </button>
+            )}
+            {mobileStep === 2 && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setMobileStep(1)}
+                  className="px-2.5 py-2 rounded-xl bg-white/15 text-xs font-bold flex items-center gap-0.5"
+                >
+                  <span className="material-icons text-sm">arrow_back</span> Items
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMobileStep(3)}
+                  className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-bold flex items-center gap-1 shadow"
+                >
+                  Next: Review <span className="material-icons text-sm">arrow_forward</span>
+                </button>
+              </>
+            )}
+            {mobileStep === 3 && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setMobileStep(2)}
+                  className="px-2.5 py-2 rounded-xl bg-white/15 text-xs font-bold flex items-center gap-0.5"
+                >
+                  <span className="material-icons text-sm">arrow_back</span> Details
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSaveCurrentInvoice}
+                  className="px-3 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-xs font-bold flex items-center gap-1 shadow"
+                >
+                  <span className="material-icons text-sm">save</span> Save
+                </button>
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-bold flex items-center gap-1 shadow"
+                >
+                  <span className="material-icons text-sm">print</span> Print
+                </button>
+              </>
+            )}
+          </div>
+        ) : (
+          <div className="flex items-center gap-1.5 flex-shrink-0">
+            <button
+              type="button"
+              onClick={() => setMobileTab('edit')}
+              className="px-3 py-2 rounded-xl bg-white/15 text-xs font-bold flex items-center gap-1"
+            >
+              <span className="material-icons text-sm">edit</span> Edit
+            </button>
+            <button
+              type="button"
+              onClick={handleSaveCurrentInvoice}
+              className="px-3 py-2 rounded-xl bg-blue-600 text-xs font-bold flex items-center gap-1 shadow"
+            >
+              <span className="material-icons text-sm">save</span> Save
+            </button>
+            <button
+              type="button"
+              onClick={() => window.print()}
+              className="px-3 py-2 rounded-xl bg-emerald-600 text-xs font-bold flex items-center gap-1 shadow"
+            >
+              <span className="material-icons text-sm">print</span> Print
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Add Line Item Modal */}
